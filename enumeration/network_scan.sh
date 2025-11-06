@@ -38,31 +38,47 @@ scan_host() {
   local UDP_DIR="$HOST_DIR/udp"
   mkdir -p "$TCP_DIR" "$UDP_DIR"
 
-  # Step A: Masscan for TCP ports 1‑65535
-  local MASSCAN_OUT="$TCP_DIR/masscan_open_ports.txt"
+  # TCP Scanning
+  local MASSCAN_TCP_OUT="$TCP_DIR/masscan_open_tcp_ports.txt"
   echo "[*] Running Masscan on $IP for TCP ports 1‑65535 at rate $RATE"
-  masscan "$IP" -p0-65535 --rate "$RATE" --ping -oG - \
-    | grep -oE '\b([0-9]{1,3}\.){3}[0-9]{1,3}\b:[0-9]+' \
-    | sed 's/:/ /' \
-    | sort -u > "$MASSCAN_OUT"
+  masscan "$IP" -p0-65535 --rate "$RATE" --ping -oG - |
+    grep -oE '\b([0-9]{1,3}\.){3}[0-9]{1,3}\b:[0-9]+' |
+    sed 's/:/ /' |
+    sort -u >"$MASSCAN_TCP_OUT"
 
-  if [ ! -s "$MASSCAN_OUT" ]; then
+  if [ ! -s "$MASSCAN_TCP_OUT" ]; then
     echo "[!] No open TCP ports found by Masscan for $IP — skipping detailed Nmap TCP scan."
   else
     # Build port list string for Nmap
     local PORT_LIST
-    PORT_LIST=$(awk '{print $2}' "$MASSCAN_OUT" | tr '\n' ,)
-    PORT_LIST=${PORT_LIST%,}   # remove trailing comma
+    PORT_LIST=$(awk '{print $2}' "$MASSCAN_TCP_OUT" | tr '\n' ,)
+    PORT_LIST=${PORT_LIST%,} # remove trailing comma
 
     echo "[*] Nmap detailed scan on $IP ports: $PORT_LIST"
     local NMAP_TCP_BASE="$TCP_DIR/nmap_tcp_detailed"
-    nmap -sT -Pn -T4 -sC -sV -O -p"$PORT_LIST" "$IP" -oA "$NMAP_TCP_BASE"
+    nmap -sT -Pn -n -T4 -sC -sV -O -p"$PORT_LIST" "$IP" -oA "$NMAP_TCP_BASE"
   fi
 
-  # Step B: UDP scan (top 100 ports)
-  echo "[*] UDP scan (top 100 ports) on $IP"
-  local NMAP_UDP_BASE="$UDP_DIR/nmap_udp_top100"
-  nmap -sU -Pn -T4 --top-ports 100 -sC -sV "$IP" -oA "$NMAP_UDP_BASE"
+  # UDP Scanning
+  local MASSCAN_UDP_OUT="$UDP_DIR/masscan_open_udp_ports.txt"
+  echo "[*] Running Masscan on $IP for UDP ports top 100 at rate $RATE"
+  masscan "$IP" --top-ports 100 -p U:0-65535 --rate "$RATE" --ping -oG - |
+    grep -oE '\b([0-9]{1,3}\.){3}[0-9]{1,3}\b:[0-9]+' |
+    sed 's/:/ /' |
+    sort -u >"$MASSCAN_UDP_OUT"
+
+  if [! -s "$MASSCAN_UDP_OUT"]; then
+    echo "[!] No open UDP ports found by Masscan for $IP — skipping detailed Nmap TCP scan."
+  else
+    local PORT_LIST
+    PORT_LIST=$(awk '{print $2}' "$MASSCAN_UDP_OUT" | tr '\n' ,)
+    PORT_LIST=${PORT_LIST%,} # remove trailing comma
+
+    echo "[*] Nmap detailed UDP scan on $IP ports: $PORT_LIST"
+    local NMAP_TCP_BASE="$TCP_DIR/nmap_tcp_detailed"
+    nmap -sU -Pn -n -T4 -sC -sV -O -p"$PORT_LIST" "$IP" -oA "$NMAP_UDP_BASE"
+
+  fi
 }
 
 ########################################
@@ -87,9 +103,9 @@ mkdir -p "$ROOT_DIR"
 LIVE_LIST="$ROOT_DIR/hosts.txt"
 
 echo "[*] Running Masscan host‑discovery on network ..."
-masscan "$NETWORK" --ping --rate "$RATE" -oG - \
-  | grep -oE '\b([0-9]{1,3}\.){3}[0-9]{1,3}\b' \
-  | sort -u > "$LIVE_LIST"
+masscan "$NETWORK" --ping --rate "$RATE" -oG - |
+  grep -oE '\b([0-9]{1,3}\.){3}[0-9]{1,3}\b' |
+  sort -u >"$LIVE_LIST"
 
 echo "[*] Hosts discovered:"
 cat "$LIVE_LIST"
@@ -102,7 +118,7 @@ fi
 echo "[*] Beginning per‑host scans..."
 while read -r IP; do
   scan_host "$IP" "$ROOT_DIR"
-done < "$LIVE_LIST"
+done <"$LIVE_LIST"
 
 echo "[*] All scans done! See results in $ROOT_DIR"
 exit 0
